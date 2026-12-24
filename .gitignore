@@ -23,3 +23,6 @@ mono_crash.*.json
 
 # Godot 4.2+ specific ignores
 ~*.dll
+
+# 本地探针与截图临时目录（不入库）
+.scratch/

@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "title": "穿越尸潮 M0 核心战斗白盒",
+  "tick_hz": 60,
+  "cells": {
+    "units_per_cell": 120,
+    "front_x": 0,
+    "back_x": -1,
+    "car_x": -2,
+    "spawn_x": 4
+  },
+  "timing": {
+    "preview_seconds": 3,
+    "interwave_gap_seconds": 4,
+    "settle_seconds": 1.5
+  },
+  "points": {
+    "start": 2,
+    "max": 3,
+    "regen_seconds": 15,
+    "move_seconds": 0.6,
+    "move_cost": 1
+  },
+  "car": {
+    "max_hp": 40
+  },
+  "units": {
+    "shield": {
+      "name": "盾卫",
+      "glyph": "盾",
+      "max_hp": 160,
+      "damage": 8,
+      "attack_interval_seconds": 1,
+      "range_cells": 1
+    },
+    "gunner": {
+      "name": "枪手",
+      "glyph": "枪",
+      "max_hp": 85,
+      "damage": 18,
+      "attack_interval_seconds": 0.9,
+      "range_cells": 3
+    }
+  },
+  "enemies": {
+    "walker": {
+      "name": "行尸",
+      "max_hp": 45,
+      "damage": 8,
+      "attack_interval_seconds": 1.2,
+      "speed_cells_per_second": 0.5,
+      "car_damage": 10
+    },
+    "runner": {
+      "name": "跑尸",
+      "max_hp": 30,
+      "damage": 6,
+      "attack_interval_seconds": 0.8,
+      "speed_cells_per_second": 1,
+      "car_damage": 15
+    }
+  },
+  "layouts": {
+    "3lane": {
+      "lanes": [
+        {
+          "id": "top",
+          "name": "上路"
+        },
+        {
+          "id": "mid",
+          "name": "中路"
+        },
+        {
+          "id": "bottom",
+          "name": "下路"
+        }
+      ],
+      "rows": [
+        "back",
+        "front"
+      ],
+      "row_names": {
+        "back": "后排",
+        "front": "前排"
+      },
+      "initial_units": {
+        "shield": "mid_front",
+        "gunner": "mid_back"
+      }
+    },
+    "2lane": {
+      "lanes": [
+        {
+          "id": "top",
+          "name": "上路"
+        },
+        {
+          "id": "bottom",
+          "name": "下路"
+        }
+      ],
+      "rows": [
+        "back",
+        "front"
+      ],
+      "row_names": {
+        "back": "后排",
+        "front": "前排"
+      },
+      "initial_units": {
+        "shield": "top_front",
+        "gunner": "top_back"
+      }
+    }
+  },
+  "run_types": {
+    "standard": [
+      "W1",
+      "W2"
+    ],
+    "preset": [
+      "P"
+    ]
+  },
+  "wave_sets": {
+    "3lane": {
+      "W1": {
+        "spawns": [
+          {
+            "at": 0,
+            "lane": "mid",
+            "enemy": "walker",
+            "count": 3,
+            "start_x": 4
+          }
+        ]
+      },
+      "W2": {
+        "spawns": [
+          {
+            "at": 0,
+            "lane": "bottom",
+            "enemy": "walker",
+            "count": 2,
+            "start_x": 4
+          },
+          {
+            "at": 4,
+            "lane": "top",
+            "enemy": "runner",
+            "count": 2,
+            "start_x": 4
+          }
+        ]
+      },
+      "P": {
+        "spawns": [
+          {
+            "at": 0,
+            "lane": "top",
+            "enemy": "runner",
+            "count": 2,
+            "start_x": 3
+          },
+          {
+            "at": 0,
+            "lane": "bottom",
+            "enemy": "walker",
+            "count": 2,
+            "start_x": 1.5
+          }
+        ]
+      }
+    },
+    "2lane": {
+      "W1": {
+        "spawns": [
+          {
+            "at": 0,
+            "lane": "top",
+            "enemy": "walker",
+            "count": 3,
+            "start_x": 4
+          }
+        ]
+      },
+      "W2": {
+        "spawns": [
+          {
+            "at": 0,
+            "lane": "bottom",
+            "enemy": "walker",
+            "count": 2,
+            "start_x": 4
+          },
+          {
+            "at": 4,
+            "lane": "top",
+            "enemy": "runner",
+            "count": 2,
+            "start_x": 4
+          }
+        ]
+      }
+    }
+  },
+  "variants": {
+    "base": {
+      "desc": "基线 · 3 路 / 预告 3s / 回点 15s"
+    },
+    "preset": {
+      "run_type": "preset",
+      "start_points": 1,
+      "desc": "1 点题（固定 3 路基线，开局 1 点）"
+    },
+    "2lane": {
+      "layout": "2lane",
+      "wave_set": "2lane",
+      "desc": "2 路 × 2 排 · 只跑标准局"
+    },
+    "preview2": {
+      "preview_seconds": 2,
+      "desc": "预告 2 秒"
+    },
+    "preview3": {
+      "preview_seconds": 3,
+      "desc": "预告 3 秒（基线）"
+    },
+    "regen8": {
+      "regen_seconds": 8,
+      "desc": "换位点 8 秒回 1"
+    },
+    "regen15": {
+      "regen_seconds": 15,
+      "desc": "回点 15 秒（基线）"
+    }
+  },
+  "tutorial": {
+    "hints": [
+      {
+        "id": "hint_targets",
+        "text": "点亮的落脚点 = 可以去的位置，每次 1 点"
+      },
+      {
+        "id": "hint_preview",
+        "text": "看车道和数量，{preview_s} 秒后接敌"
+      },
+      {
+        "id": "hint_shield",
+        "text": "盾卫先挨打，枪手不先受伤"
+      }
+    ]
+  }
+}
