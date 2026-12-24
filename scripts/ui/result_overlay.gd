@@ -46,6 +46,12 @@ func _build() -> void:
 	if _built:
 		return
 	_built = true
+	var dim := ColorRect.new()
+	dim.name = "Dim"
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.color = Color(0.02, 0.03, 0.05, 0.82)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -136,6 +142,3 @@ func _make_button(text: String, node_name: String, cb: Callable, primary: bool =
 	b.pressed.connect(cb)
 	return b
 
-
-func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.05, 0.82))

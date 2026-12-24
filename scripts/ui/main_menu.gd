@@ -32,6 +32,30 @@ func _build() -> void:
 		return
 	_built = true
 
+	var bg := ColorRect.new()
+	bg.name = "MenuBg"
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.color = M0Theme.BG
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var stripe := ColorRect.new()
+	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stripe.color = Color(0.1, 0.14, 0.2, 0.45)
+	stripe.anchor_left = 0.0
+	stripe.anchor_right = 0.34
+	stripe.anchor_top = 0.0
+	stripe.anchor_bottom = 1.0
+	add_child(stripe)
+	var stripe_line := ColorRect.new()
+	stripe_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stripe_line.color = Color(1, 1, 1, 0.05)
+	stripe_line.anchor_left = 0.34
+	stripe_line.anchor_right = 0.34
+	stripe_line.anchor_top = 0.0
+	stripe_line.anchor_bottom = 1.0
+	stripe_line.offset_right = 1.0
+	add_child(stripe_line)
+
 	var base_cfg := M0Config.load_variant("base")
 	var preset_cfg := M0Config.load_variant("preset")
 	var n_units := base_cfg.unit_ids.size()
@@ -44,6 +68,7 @@ func _build() -> void:
 	add_child(center)
 
 	var root_v := VBoxContainer.new()
+	root_v.name = "MenuRoot"
 	root_v.custom_minimum_size = Vector2(1160, 0)
 	root_v.add_theme_constant_override("separation", 4)
 	center.add_child(root_v)
@@ -267,7 +292,7 @@ func _wave_spawn_summary(cfg: M0Config, wave_id: String) -> String:
 	for sp in spawns:
 		var lid := str(sp.get("lane", ""))
 		var edef: Dictionary = cfg.enemy_defs.get(str(sp.get("enemy", "")), {})
-		parts.append("%s%s ×%d" % [str(cfg.lane_names.get(lid, lid)), str(edef.get("name", "?")), int(sp.get("count", 0))])
+		parts.append("%s %s ×%d" % [str(cfg.lane_names.get(lid, lid)), str(edef.get("name", "?")), int(sp.get("count", 0))])
 	return " / ".join(parts)
 
 
@@ -278,10 +303,3 @@ func _rules_text(base_cfg: M0Config, preset_cfg: M0Config) -> String:
 		w1, _fmt_num(base_cfg.gap_seconds), preset_cfg.start_points, _fmt_num(preset_cfg.preview_seconds), p,
 	]
 
-
-func _draw() -> void:
-	# 纯色背景 + 极淡的纵向色带（装饰；不是玩法格线）
-	draw_rect(Rect2(Vector2.ZERO, size), M0Theme.BG)
-	var stripe := Rect2(0.0, 0.0, size.x * 0.34, size.y)
-	draw_rect(stripe, Color(0.1, 0.14, 0.2, 0.45))
-	draw_line(Vector2(size.x * 0.34, 0.0), Vector2(size.x * 0.34, size.y), Color(1, 1, 1, 0.05), 1.0)

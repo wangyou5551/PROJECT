@@ -37,9 +37,18 @@ func test_safe_area_math_20_9_and_notch() -> void:
 
 
 func test_battlefield_slot_hit_rects_at_1280x720() -> void:
+	# 新的节点化战场：6 个落脚点是真正的 Button 节点，热区来自节点布局，不再自绘。
+	var st := Engine.get_main_loop() as SceneTree
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1280, 360)
+	st.root.add_child(vp)
+	await st.process_frame
 	var view := BattlefieldView.new()
 	view.configure(make_cfg("base"))
 	view.size = Vector2(1280.0, 360.0)
+	vp.add_child(view)
+	await st.process_frame
+	await st.process_frame
 	var rects := view.get_slot_rects()
 	eq(rects.size(), 6)
 	for sid in rects.keys():
@@ -55,21 +64,34 @@ func test_battlefield_slot_hit_rects_at_1280x720() -> void:
 	for i in range(ids.size()):
 		for j in range(i + 1, ids.size()):
 			check(not (rects[ids[i]] as Rect2).intersects(rects[ids[j]] as Rect2), "slots must not overlap")
-	# 没有棋盘格线 / 网格容器：战场是自绘 Control，不建 Line2D / GridContainer
+	# 节点化验证：Button / Label / ProgressBar 是真节点，不再 Line2D/GridContainer/_draw
+	eq(view.find_children("*", "Button", true, false).size(), 6, "6 个落脚点都是 Button 节点")
+	check(view.get_slot_button("top_front") is Button, "get_slot_button 返回 Button")
+	check(view.find_children("*", "Label", true, false).size() >= 6, "车道/单位文字是 Label")
+	check(view.find_children("*", "ProgressBar", true, false).size() >= 2, "单位血条是 ProgressBar 节点")
 	check(view.find_children("*", "Line2D", true, false).is_empty(), "不应有棋盘格线节点")
 	check(view.find_children("*", "GridContainer", true, false).is_empty(), "不应有 GridContainer 格线")
-	view.free()
+	var src := FileAccess.get_file_as_string("res://scripts/battle/battlefield_view.gd")
+	check(not src.contains("func _draw"), "BattlefieldView 不再有 _draw")
+	vp.remove_child(view); view.queue_free()
+	await st.process_frame
 
 	var view2 := BattlefieldView.new()
 	view2.configure(make_cfg("2lane"))
 	view2.size = Vector2(1280.0, 360.0)
+	vp.add_child(view2)
+	await st.process_frame
+	await st.process_frame
 	var rects2 := view2.get_slot_rects()
 	eq(rects2.size(), 4)
 	for sid2 in rects2.keys():
 		var r2: Rect2 = rects2[sid2]
 		check(r2.size.x >= 104.0 and r2.size.y >= 104.0)
 	check(not rects2.has("mid_front"), "2lane 无中路")
-	view2.free()
+	eq(view2.find_children("*", "Button", true, false).size(), 4, "2lane 4 个 Button")
+	vp.remove_child(view2); view2.queue_free()
+	st.root.remove_child(vp); vp.queue_free()
+	await st.process_frame
 
 
 func test_battle_screen_layout_1280x720() -> void:
@@ -109,6 +131,16 @@ func test_battle_screen_layout_1280x720() -> void:
 	eq(scr.snapshot.points, 2)
 	eq(scr.snapshot.car_hp, 40)
 	check(scr.theme != null)
+	# 节点化：这一屏的文字/血条/按钮都是真节点，不是 _draw
+	check(scr.find_children("*", "Label", true, false).size() >= 20, "界面文字使用 Label 节点")
+	check(scr.find_children("*", "Button", true, false).size() >= 8, "可点控件使用 Button 节点")
+	check(scr.find_children("*", "ProgressBar", true, false).size() >= 3, "车耐久/单位血条使用 ProgressBar 节点")
+	for sub in ["app", "battle", "core", "platform", "telemetry", "ui"]:
+		for fn in DirAccess.get_files_at("res://scripts/" + sub):
+			if fn.ends_with(".gd"):
+				var src := FileAccess.get_file_as_string("res://scripts/%s/%s" % [sub, fn])
+				check(not src.contains("func _draw"), "不再有 _draw 自绘: %s/%s" % [sub, fn])
+				check(not src.contains("queue_redraw"), "不再有 queue_redraw: %s/%s" % [sub, fn])
 	# no scroll container; anchors cover screen
 	check(scr.find_children("*", "ScrollContainer", true, false).is_empty(), "整屏不滚动")
 	# cleanup
@@ -122,11 +154,12 @@ func test_battle_screen_layout_1280x720() -> void:
 
 
 func _gui_click_slot(scr: BattleScreen, sid: String) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT
-	ev.pressed = true
-	ev.position = (scr.field.get_slot_rects()[sid] as Rect2).get_center()
-	scr.field._gui_input(ev)
+	# 节点化后：点是真正的 SlotView(Button)，pressed → view.slot_clicked → screen。
+	var btn := scr.field.get_slot_button(sid) as Button
+	if btn == null:
+		check(false, "找不到 slot button: " + sid)
+		return
+	btn.pressed.emit()
 	scr._flush_pending_inputs()
 	scr._sync_now()
 
@@ -154,11 +187,20 @@ func test_battle_screen_click_flow_through_ui() -> void:
 	vp.add_child(scr)
 	await st.process_frame
 	eq(scr.snapshot.tick, 0, "process_mode=DISABLED 后不会被帧驱动")
-	# 点盾卫 → 选中；合法目标 5（4 空 + 队友）——走 _gui_input 的实际命中路径
+	# 点盾卫 → 选中；合法目标 5（4 空 + 队友）——走 SlotView(Button).pressed → 信号接线
 	_gui_click_slot(scr, "mid_front")
 	eq(scr.snapshot.selected_unit, "shield")
 	eq(scr.snapshot.valid_targets.size(), 5)
 	check(scr.hints.get_text().contains("点亮的落脚点"), "首次选中+有合法目标 → 教学①")
+	# 呼吸高亮：每帧 set_state 不能把脉动时钟归零（评审 P1 回归）
+	var glow_slot := scr.field.get_slot_button("top_front")
+	glow_slot._process(0.12)
+	var g_a1: float = glow_slot._glow.modulate.a
+	scr._sync_now()
+	approx(glow_slot._glow.modulate.a, g_a1, 0.0001, "set_snapshot 每帧不重置呼吸高亮")
+	glow_slot._process(0.12)
+	var g_a2: float = glow_slot._glow.modulate.a
+	check(absf(g_a2 - g_a1) > 0.005, "合法目标高亮在呼吸（alpha 应变化）")
 	# 点空白 → 取消，不扣点
 	_gui_click_blank(scr)
 	eq(scr.snapshot.selected_unit, "")
@@ -267,7 +309,7 @@ func test_main_menu_contract() -> void:
 	menu._variant_opt.item_selected.emit(2)
 	eq(str(got_var[got_var.size() - 1]), "preview2")
 	# 按钮仍不溢出 720：主菜单内容最小高度 ≤720
-	var root_v := menu.get_child(0).get_child(0) as Control
+	var root_v := menu.find_child("MenuRoot", true, false) as Control
 	check(root_v.size.y <= 720.01, "主菜单内容应在 720 内")
 	vp.remove_child(menu); menu.queue_free(); st.root.remove_child(vp); vp.queue_free()
 	await st.process_frame
@@ -444,6 +486,10 @@ func test_ui_input_is_processed_after_combat_tick() -> void:
 	scr._sync_now()
 	eq(scr.snapshot.tick, 479)
 	eq(int(scr.snapshot.unit_by_id("shield").get("hp", 0)), 160)
+	check(scr.banner._preview_box.visible, "tick479 预告箱可见")
+	var pb_rect := scr.banner._preview_box.get_global_rect()
+	var bb_rect := scr.banner.get_global_rect()
+	check(pb_rect.end.y <= bb_rect.end.y + 0.01, "预告条内容不越出 banner: %.1f vs %.1f" % [pb_rect.end.y, bb_rect.end.y])
 	_gui_click_slot(scr, "mid_front")   # 选中（helper 会 flush 输入）
 	eq(scr.snapshot.selected_unit, "shield")
 	# 只排队，不立刻 flush：等下一次 _process 先跑 tick 480 的敌攻，再处理这次点击
@@ -500,7 +546,7 @@ func test_main_20_9_with_notch_insets_stays_in_safe_area() -> void:
 			check(r.position.x >= safe_rect.position.x - 0.5 and r.end.x <= safe_rect.end.x + 0.5, "%s 在安全区内" % nm)
 			check(r.size.y >= 96.0, "%s 触控高度" % nm)
 	# 菜单 root 内容不应宽过 safe_host（1160 < 1532）
-	var root_v := menu.get_child(0).get_child(0) as Control
+	var root_v := menu.find_child("MenuRoot", true, false) as Control
 	check(root_v.size.x <= 1532.0 + 0.5 and root_v.size.y <= 720.0 + 0.5, "菜单内容在 20:9 + 安全区内")
 	# 进标准局：战场也按 1532 宽渲染；落点在安全区、HUD 不越界
 	main._on_start_standard("base", "T20", "PC-209")
@@ -525,5 +571,60 @@ func test_main_20_9_with_notch_insets_stays_in_safe_area() -> void:
 	var cb_rect := (scr.bottom.get_node("CancelButton") as Control).get_global_rect()
 	check(cb_rect.end.x <= 1576.0 + 0.5 and cb_rect.position.x >= 44.0, "cancel in safe width")
 	vp.remove_child(main); main.queue_free(); st.root.remove_child(vp); vp.queue_free()
+	await st.process_frame
+	_rm(logp); _rm(seenp)
+
+
+
+func test_slot_button_receives_real_mouse_click() -> void:
+	# 节点化回归：不调方法，直接用 SubViewport.push_input 发真实鼠标事件。
+	# 需要 process 开启（process_mode=DISABLED 时 Control 不接收 GUI 输入）；用 set_process(false) 只停 _process，输入仍走。
+	var st := Engine.get_main_loop() as SceneTree
+	var vp := _new_viewport_1280()
+	await st.process_frame
+	var logp := _tmp_path("realclick_log")
+	var seenp := _tmp_path("realclick_seen")
+	var scr := (load("res://scenes/battle_screen.tscn") as PackedScene).instantiate() as BattleScreen
+	scr.configure("standard", "base", "T-UI", "PC", {"log_path": logp, "seed": 7, "tutorial_seen_path": seenp})
+	vp.add_child(scr)
+	await st.process_frame
+	scr.set_process(false)
+	scr._sync_now()
+	var t0 := scr.snapshot.tick
+
+	var c1 := (scr.field.get_slot_rects()["mid_front"] as Rect2).get_center() + scr.field.position
+	for ph in ["move", "press", "release"]:
+		var ev: InputEvent
+		if ph == "move":
+			var mm := InputEventMouseMotion.new()
+			mm.position = c1
+			mm.global_position = c1
+			ev = mm
+		else:
+			var mb := InputEventMouseButton.new()
+			mb.button_index = MOUSE_BUTTON_LEFT
+			mb.pressed = ph == "press"
+			mb.position = c1
+			mb.global_position = c1
+			mb.button_mask = MOUSE_BUTTON_MASK_LEFT if ph == "press" else 0
+			ev = mb
+		vp.push_input(ev, true)
+		await st.process_frame
+	scr._flush_pending_inputs()
+	scr._sync_now()
+	eq(scr.snapshot.tick, t0, "set_process(false) 冻结 tick")
+	eq(scr.snapshot.selected_unit, "shield", "真实鼠标点击 SlotView(Button) → 选中盾卫")
+	eq(scr.snapshot.valid_targets.size(), 5)
+	# 再点一个合法目标：真实鼠标 → 扣 1 点并开始移动
+	var c2 := (scr.field.get_slot_rects()["top_front"] as Rect2).get_center() + scr.field.position
+	var mm2 := InputEventMouseMotion.new(); mm2.position = c2; mm2.global_position = c2; vp.push_input(mm2, true); await st.process_frame
+	var p1 := InputEventMouseButton.new(); p1.button_index = MOUSE_BUTTON_LEFT; p1.pressed = true; p1.position = c2; p1.global_position = c2; p1.button_mask = MOUSE_BUTTON_MASK_LEFT; vp.push_input(p1, true); await st.process_frame
+	var p2 := InputEventMouseButton.new(); p2.button_index = MOUSE_BUTTON_LEFT; p2.pressed = false; p2.position = c2; p2.global_position = c2; vp.push_input(p2, true); await st.process_frame
+	scr._flush_pending_inputs()
+	scr._sync_now()
+	eq(scr.snapshot.points, 1, "真实鼠标点 top_front → 扣 1 点")
+	eq(scr.snapshot.selected_unit, "", "移动开始后清空选中")
+	check(bool(scr.snapshot.unit_by_id("shield").get("moving", false)), "真实鼠标点击让盾卫开始移动")
+	vp.remove_child(scr); scr.queue_free(); st.root.remove_child(vp); vp.queue_free()
 	await st.process_frame
 	_rm(logp); _rm(seenp)

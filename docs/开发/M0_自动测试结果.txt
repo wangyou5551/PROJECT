@@ -59,6 +59,7 @@
 [PASS] test_ui_contract.gd::test_pause_overlay_contract
 [PASS] test_ui_contract.gd::test_result_overlay_contract_standard_and_preset
 [PASS] test_ui_contract.gd::test_safe_area_math_20_9_and_notch
+[PASS] test_ui_contract.gd::test_slot_button_receives_real_mouse_click
 [PASS] test_ui_contract.gd::test_ui_input_is_processed_after_combat_tick
 [PASS] test_variants.gd::test_2lane_standard_flow_and_initial_placement
 [PASS] test_variants.gd::test_baseline_regen15_still_15_seconds
@@ -72,4 +73,4 @@
 [PASS] test_wave_flow.gd::test_w2_gap_preview_sync_arrival_F12
 [PASS] test_wave_flow.gd::test_w2_without_action_ends_car_destroyed
 
-=== TEST SUMMARY total=71 passed=71 failed=0 ===
+=== TEST SUMMARY total=72 passed=72 failed=0 ===

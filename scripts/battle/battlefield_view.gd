@@ -1,302 +1,319 @@
 class_name BattlefieldView
 extends Control
 
-## 战场自定义绘制 + 点击命中：3/2 条路、淡色圆角落脚点、盾/枪 token、行尸/跑尸 token。
-## 不画棋盘格线；只画落脚底标与车道底带。规则全部来自 BattleSnapshot，UI 不做规则判断。
+## 战场节点树（无 _draw 自绘）：
+##   BattlefieldView
+##     NodeRoot (MarginContainer)
+##       HBox: CarPanel（撤离车） + LanesBox (VBoxContainer)
+##         每条 Lane: PanelContainer > HBox: 车道 Label + 2×SlotView(Button) + CombatLayer(Control)
+##             SlotView > Panel 底/高亮 + UnitToken（PanelContainer: Label/ProgressBar）
+##             CombatLayer > EnemyToken（Control: ProgressBar + Panel + Label）
+## 快照只更新节点属性（text / value / visible / position / stylebox），不会每帧重画整张图。
 
 signal slot_clicked(slot_id: String)
 signal blank_clicked
 
 const SLOT_W := 148.0
 const SLOT_H := 108.0
-const SLOT_BACK_X := 154.0
-const SLOT_FRONT_X := 314.0
-const CAR_X := 16.0
 const CAR_W := 54.0
-const SPAWN_RIGHT_MARGIN := 40.0
-const LINE_GAP := 22.0
+const TOKEN_W := 64.0
+const TOKEN_H := 74.0
 
 var cfg: M0Config
-var snap: BattleSnapshot
-var _anim_time: float = 0.0
-var _flash_until: Dictionary = {}
+var snapshot: BattleSnapshot
+
+var _layout_root: MarginContainer
+var _lanes_box: VBoxContainer
+var _slot_nodes: Dictionary = {}
+var _lane_areas: Dictionary = {}
+var _enemy_tokens: Dictionary = {}
+var _built := false
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	focus_mode = Control.FOCUS_NONE
-	if theme == null:
-		theme = M0Theme.make_theme()
-	set_process(true)
+	if not _built and cfg != null:
+		_build()
 
 
 func configure(config: M0Config) -> void:
 	cfg = config
-	queue_redraw()
+	for c in get_children():
+		remove_child(c)
+		c.queue_free()
+	_slot_nodes.clear()
+	_lane_areas.clear()
+	_enemy_tokens.clear()
+	_built = false
+	_build()
 
 
-func set_snapshot(s: BattleSnapshot) -> void:
-	snap = s
-	queue_redraw()
+func _build() -> void:
+	if _built or cfg == null:
+		return
+	_built = true
+
+	_layout_root = MarginContainer.new()
+	_layout_root.name = "NodeRoot"
+	_layout_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_layout_root)
+	_layout_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_root.add_theme_constant_override("margin_left", 8)
+	_layout_root.add_theme_constant_override("margin_right", 8)
+	_layout_root.add_theme_constant_override("margin_top", 2)
+	_layout_root.add_theme_constant_override("margin_bottom", 2)
+
+	var body := HBoxContainer.new()
+	body.name = "Body"
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_theme_constant_override("separation", 10)
+	_layout_root.add_child(body)
+
+	# 撤离车：Panel + 竖排 Label
+	var car := Panel.new()
+	car.name = "CarPanel"
+	car.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	car.custom_minimum_size = Vector2(CAR_W, 0.0)
+	car.add_theme_stylebox_override("panel", M0Theme.stylebox(Color("#17212e"), 16, Color(1, 1, 1, 0.14), 2, 0))
+	body.add_child(car)
+	var car_label := Label.new()
+	car_label.name = "CarLabel"
+	car_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	car_label.text = "撤\n离\n车"
+	car_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	car_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	car_label.add_theme_font_size_override("font_size", 23)
+	car_label.add_theme_color_override("font_color", M0Theme.CAR)
+	car.add_child(car_label)
+	car_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_lanes_box = VBoxContainer.new()
+	_lanes_box.name = "LanesBox"
+	_lanes_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lanes_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lanes_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_lanes_box.add_theme_constant_override("separation", 4)
+	body.add_child(_lanes_box)
+
+	for lane in cfg.lanes:
+		_build_lane(lane)
+
+	# 先统一把纯显示背景变 IGNORE，再把可点的 SlotView(Button) 单独设回 STOP
+	_ignore_mouse_recursive(_layout_root)
+	for sid in _slot_nodes.keys():
+		var s := _slot_nodes[sid] as SlotView
+		s.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
-func play_events(events: Array) -> void:
-	for e in events:
-		if str(e.get("event", "")) == "attack_resolved":
-			_flash_until[str(e.get("target", ""))] = _anim_time + 0.15
-	queue_redraw()
+func _build_lane(lane: Dictionary) -> void:
+	var lane_id := str(lane.get("id", ""))
+	var row := PanelContainer.new()
+	row.name = "Lane_" + lane_id
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_stylebox_override("panel", M0Theme.stylebox(Color("#111c29"), 18, Color(1, 1, 1, 0.07), 1, 3))
+	_lanes_box.add_child(row)
+
+	var hb := HBoxContainer.new()
+	hb.name = "LaneBody"
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_theme_constant_override("separation", 6)
+	row.add_child(hb)
+
+	var lane_label := Label.new()
+	lane_label.name = "LaneLabel"
+	lane_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lane_label.custom_minimum_size = Vector2(50.0, 0.0)
+	lane_label.text = M0Theme.lane_arrow(lane_id) + " " + str(lane.get("name", lane_id))
+	lane_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lane_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lane_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lane_label.add_theme_font_size_override("font_size", 21)
+	lane_label.add_theme_color_override("font_color", M0Theme.MUTED)
+	hb.add_child(lane_label)
+
+	var slots_box := HBoxContainer.new()
+	slots_box.name = "Slots"
+	slots_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slots_box.add_theme_constant_override("separation", 12)
+	slots_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(slots_box)
+
+	for row_id in cfg.rows:
+		var sid := "%s_%s" % [lane_id, str(row_id)]
+		var slot := SlotView.new()
+		slot.name = "Slot_" + sid
+		slot.slot_id = sid
+		slot.custom_minimum_size = Vector2(SLOT_W, SLOT_H)
+		slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		slots_box.add_child(slot)
+		_slot_nodes[sid] = slot
+		slot.pressed.connect(func(): slot_clicked.emit(sid))
+
+	var area := Control.new()
+	area.name = "CombatLayer"
+	area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	area.clip_contents = false
+	hb.add_child(area)
+	_lane_areas[lane_id] = area
 
 
-func _process(delta: float) -> void:
-	_anim_time += delta
-	var any_flash := false
-	if not _flash_until.is_empty():
-		for k in _flash_until.keys():
-			if _anim_time < float(_flash_until[k]):
-				any_flash = true
-			else:
-				_flash_until.erase(k)
-	if any_flash:
-		queue_redraw()
-	if snap != null and (snap.selected_unit != "" or not snap.valid_targets.is_empty()):
-		queue_redraw()
-
-
-# ---------------------------------------------------------------------------
-# 几何 / 命中
-# ---------------------------------------------------------------------------
-
-func _row_h() -> float:
-	if cfg == null or cfg.lanes.is_empty():
-		return size.y
-	return size.y / float(cfg.lanes.size())
-
-
-func get_slot_rects() -> Dictionary:
-	var out: Dictionary = {}
-	if cfg == null:
-		return out
-	var rh := _row_h()
-	for li in range(cfg.lanes.size()):
-		var lane_id := str(cfg.lanes[li].get("id", ""))
-		for row in cfg.rows:
-			var rid := str(row)
-			var sid := "%s_%s" % [lane_id, rid]
-			var x := SLOT_FRONT_X if rid == "front" else SLOT_BACK_X
-			var y := float(li) * rh + (rh - SLOT_H) * 0.5
-			out[sid] = Rect2(x, y, SLOT_W, SLOT_H)
-	return out
-
-
-func slot_center(slot_id: String) -> Vector2:
-	var rects := get_slot_rects()
-	if rects.has(slot_id):
-		return (rects[slot_id] as Rect2).get_center()
-	return size * 0.5
-
-
-func _line_x() -> float:
-	return SLOT_FRONT_X + SLOT_W + LINE_GAP
-
-
-func _spawn_screen_x() -> float:
-	return size.x - SPAWN_RIGHT_MARGIN
-
-
-func _cell_px() -> float:
-	if cfg == null or cfg.spawn_x <= 0.0:
-		return 1.0
-	return (_spawn_screen_x() - _line_x()) / cfg.spawn_x
-
-
-func _enemy_screen_x(x_units: int) -> float:
-	if cfg == null:
-		return 0.0
-	return _line_x() + (float(x_units) / float(cfg.units_per_cell)) * _cell_px()
-
-
-func lane_center_y(lane_id: String) -> float:
-	if cfg == null:
-		return size.y * 0.5
-	var idx := cfg.lane_ids.find(lane_id)
-	if idx < 0:
-		idx = 0
-	return (float(idx) + 0.5) * _row_h()
-
-
-func enemy_point(lane_id: String, x_units: int) -> Vector2:
-	return Vector2(_enemy_screen_x(x_units), lane_center_y(lane_id))
-
-
-func anchor_for_event(e: Dictionary) -> Vector2:
-	# 返回本控件局部坐标，供 fx_layer 飘字定位。
-	if str(e.get("target_kind", "")) == "enemy":
-		return enemy_point(str(e.get("target_lane", "")), int(e.get("target_x_units", 0)))
-	if str(e.get("target_kind", "")) == "unit":
-		return slot_center(str(e.get("target_slot", "")))
-	return size * 0.5
+func _ignore_mouse_recursive(n: Node) -> void:
+	if n is Control:
+		(n as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for c in n.get_children():
+		_ignore_mouse_recursive(c)
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			_handle_pointer(mb.position)
+			blank_clicked.emit()
 			accept_event()
 
 
-func _handle_pointer(pos: Vector2) -> void:
-	var rects := get_slot_rects()
-	for sid in rects.keys():
-		if (rects[sid] as Rect2).has_point(pos):
-			slot_clicked.emit(str(sid))
-			return
-	blank_clicked.emit()
-
-
 # ---------------------------------------------------------------------------
-# 绘制
+# 快照 → 节点属性
 # ---------------------------------------------------------------------------
 
-func _draw() -> void:
-	if cfg == null or snap == null:
+func set_snapshot(s: BattleSnapshot) -> void:
+	snapshot = s
+	if not _built or s == null:
 		return
-	var font := get_theme_default_font()
-	var W := size.x
-	var H := size.y
-	var rh := _row_h()
-	var rects := get_slot_rects()
 
-	# 车道底带（不画格线）
-	for i in range(cfg.lanes.size()):
-		var band := Rect2(8.0, float(i) * rh + 3.0, W - 16.0, rh - 6.0)
-		var band_alpha := 0.036 if i % 2 == 0 else 0.055
-		draw_style_box(M0Theme.flat_rect(Color(0.69, 0.79, 0.95, band_alpha), 16), band)
-		M0Theme.draw_center_text(self, font, str(cfg.lanes[i].get("name", "")), Vector2(108.0, float(i) * rh + rh * 0.5), 22, M0Theme.MUTED)
+	var selected_id := str(s.selected_unit)
+	var sel_slot := ""
+	if selected_id != "":
+		sel_slot = str(s.unit_by_id(selected_id).get("slot", ""))
+	var valid := {}
+	for t in s.valid_targets:
+		valid[str(t)] = true
 
-	# 左侧共用撤离车（灰色竖条）
-	var car_rect := Rect2(CAR_X, 6.0, CAR_W, H - 12.0)
-	draw_style_box(M0Theme.flat_rect(Color("#465465"), 14, Color(0.79, 0.85, 0.96, 0.45), 2), car_rect)
-	for ci in range(3):
-		M0Theme.draw_center_text(self, font, "撤离车".substr(ci, 1), Vector2(car_rect.position.x + car_rect.size.x * 0.5, H * 0.5 + float(ci - 1) * 30.0), 22, Color(0.92, 0.95, 1.0, 0.92))
-
-	# 落脚底标
-	for sid in rects.keys():
-		draw_style_box(M0Theme.flat_rect(Color(0.65, 0.78, 0.95, 0.065), 16, Color(0.65, 0.78, 0.95, 0.24), 2), rects[sid])
-
-	# 选中与合法目标：粗描边 + 呼吸
-	var pulse := 0.55 + 0.45 * (0.5 + 0.5 * sin(_anim_time * 5.0))
-	if snap.selected_unit != "":
-		var sel_unit := snap.unit_by_id(snap.selected_unit)
-		var sel_slot := str(sel_unit.get("slot", ""))
-		if rects.has(sel_slot):
-			draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0), 18, M0Theme.ACCENT_2, 5), (rects[sel_slot] as Rect2).grow(2.0))
-		for sid in snap.valid_targets:
-			if not rects.has(sid):
-				continue
-			var hc: Color = M0Theme.ACCENT
-			hc.a = pulse
-			draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0), 18, hc, 6), (rects[sid] as Rect2).grow(2.0))
-			if not snap.slot_has_alive_unit(sid):
-				var pc: Color = M0Theme.ACCENT
-				pc.a = pulse
-				M0Theme.draw_center_text(self, font, "+", (rects[sid] as Rect2).get_center(), 44, pc)
-
-	# 目标格预约（移动中）
-	for u in snap.units:
+	var reserved := {}
+	for u in s.units:
 		if bool(u.get("moving", false)):
-			var tgt := str(u.get("move_to", ""))
-			if rects.has(tgt):
-				var rc: Color = M0Theme.unit_color(str(u.get("id", "")))
-				rc.a = 0.85
-				draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0), 18, rc, 4), (rects[tgt] as Rect2).grow(2.0))
+			reserved[str(u.get("move_to", ""))] = M0Theme.unit_color(str(u.get("id", "")))
 
-	# 我方单位 / 倒地
-	for u in snap.units:
-		var sid := str(u.get("slot", ""))
-		if not rects.has(sid):
-			continue
-		var rr: Rect2 = rects[sid]
-		if bool(u.get("alive", false)):
-			_draw_unit_token(font, u, rr)
-		elif not snap.slot_has_alive_unit(sid):
-			# 若倒地的旧单位与后来落位的活人同格，别把“倒地”字盖在活人 token 上
-			_draw_down_unit(font, u, rr)
+	for sid in _slot_nodes.keys():
+		var slot := _slot_nodes[sid] as SlotView
+		var alive := s.unit_at_slot(sid)
+		var any := s.unit_at_slot_any(sid)
+		var dead := {}
+		if alive.is_empty() and not any.is_empty() and not bool(any.get("alive", false)):
+			dead = any
+		var state := {
+			"selected": sid == sel_slot,
+			"valid": valid.has(sid),
+			"alive": alive,
+			"dead": dead,
+			"reserved_color": reserved.get(sid, null),
+		}
+		slot.set_state(state)
 
-	# 敌人：同车道若同时同 x，做小幅纵向错开（只影响显示，不动逻辑坐标）
-	var by_lane: Dictionary = {}
-	for e in snap.enemies:
-		var ln := str(e.get("lane", ""))
-		if not by_lane.has(ln):
-			by_lane[ln] = []
-		(by_lane[ln] as Array).append(e)
-	for ln in by_lane.keys():
-		var arr: Array = by_lane[ln]
+	# 敌人：按 id 复用 EnemyToken；新生、更新、移除都走节点树
+	var seen := {}
+	var by_lane := {}
+	for e in s.enemies:
+		var lane := str(e.get("lane", ""))
+		if not by_lane.has(lane):
+			by_lane[lane] = []
+		(by_lane[lane] as Array).append(e)
+
+	for lane_id in _lane_areas.keys():
+		var area := _lane_areas[lane_id] as Control
+		var arr: Array = by_lane.get(lane_id, [])
 		var n := arr.size()
-		var step := 0.0
-		if n == 2:
-			step = 46.0
-		elif n == 3:
-			step = 34.0
-		elif n > 3:
-			step = 26.0
 		for i in range(n):
 			var e: Dictionary = arr[i]
-			var x := _enemy_screen_x(int(e.get("x_units", 0)))
-			var y := lane_center_y(str(ln)) + (float(i) - float(n - 1) * 0.5) * step
-			_draw_enemy_token(font, e, Vector2(x, y))
+			var eid := str(e.get("id", ""))
+			var tok: EnemyToken = _enemy_tokens.get(eid, null)
+			if tok == null:
+				tok = EnemyToken.new()
+				tok.name = "Enemy_" + eid
+				area.add_child(tok)
+				_enemy_tokens[eid] = tok
+			tok.apply_data(e)
+			var center := _enemy_local_center(area, int(e.get("x_units", 0)))
+			var yoff := 0.0
+			if n > 1:
+				var step := 26.0 if n > 3 else (34.0 if n == 3 else 46.0)
+				yoff = (i - (n - 1) * 0.5) * step
+			tok.position = center - Vector2(TOKEN_W * 0.5, TOKEN_H * 0.5) + Vector2(0.0, yoff)
+			seen[eid] = true
+
+	for eid in _enemy_tokens.keys():
+		if not seen.has(eid):
+			var t := _enemy_tokens[eid] as EnemyToken
+			_enemy_tokens.erase(eid)
+			t.queue_free()
 
 
-func _draw_unit_token(font: Font, u: Dictionary, slot: Rect2) -> void:
-	var uid := str(u.get("id", ""))
-	var token := Rect2(slot.position.x + 8.0, slot.position.y + 4.0, slot.size.x - 16.0, slot.size.y - 8.0)
-	var base := M0Theme.unit_color(uid)
-	draw_style_box(M0Theme.flat_rect(base.darkened(0.12), 13, Color(0, 0, 0, 0.55), 2), token)
-	# 名字 / HP 数字
-	M0Theme.draw_left_text(self, font, str(u.get("name", uid)), token.position.x + 10.0, token.position.y + 20.0, 21, Color.WHITE)
-	M0Theme.draw_right_text(self, font, "%d/%d" % [int(u.get("hp", 0)), int(u.get("max_hp", 1))], token.end.x - 10.0, token.position.y + 20.0, 16, Color(0.93, 0.96, 1.0, 0.9))
-	# 大字
-	M0Theme.draw_center_text(self, font, str(u.get("glyph", "")), Vector2(token.position.x + token.size.x * 0.5, token.position.y + 54.0), 38, Color.WHITE)
-	# HP 条
-	var ratio := clampf(float(u.get("hp", 0)) / float(max(1, int(u.get("max_hp", 1)))), 0.0, 1.0)
-	var bar := Rect2(token.position.x + 12.0, token.end.y - 16.0, token.size.x - 24.0, 7.0)
-	draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0.55), 3), bar)
-	if ratio > 0.0:
-		var fill_color := M0Theme.GOOD if ratio > 0.35 else M0Theme.BAD
-		draw_style_box(M0Theme.flat_rect(fill_color, 2), Rect2(bar.position.x + 1.0, bar.position.y + 1.0, (bar.size.x - 2.0) * ratio, bar.size.y - 2.0))
-	# 选中：粗描边（不只靠颜色）
-	if snap.selected_unit == uid:
-		draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0), 14, M0Theme.ACCENT_2, 5), token.grow(2.0))
-	# 被击闪白
-	if _flash_until.has(uid) and _anim_time < float(_flash_until[uid]):
-		draw_style_box(M0Theme.flat_rect(Color(1, 1, 1, 0.55), 12), token)
-	# 移动中：小标记
-	if bool(u.get("moving", false)):
-		M0Theme.draw_center_text(self, font, "…", Vector2(token.end.x - 16.0, token.position.y + 46.0), 30, Color(1, 1, 1, 0.9))
+func _enemy_local_center(area: Control, x_units: int) -> Vector2:
+	var w := maxf(area.size.x, TOKEN_W + 8.0)
+	var margin := TOKEN_W * 0.5
+	var span := maxf(1.0, w - TOKEN_W)
+	var cells := float(x_units) / float(cfg.units_per_cell)
+	var frac := cells / float(cfg.spawn_x)
+	return Vector2(margin + frac * span, area.size.y * 0.5)
 
 
-func _draw_down_unit(font: Font, u: Dictionary, slot: Rect2) -> void:
-	var block := Rect2(slot.position.x + 20.0, slot.position.y + 22.0, slot.size.x - 40.0, slot.size.y - 44.0)
-	draw_style_box(M0Theme.flat_rect(Color(0.2, 0.23, 0.28, 0.5), 10, Color(1, 1, 1, 0.08), 1), block)
-	M0Theme.draw_center_text(self, font, "%s 倒地" % str(u.get("name", "")), block.get_center(), 22, M0Theme.FAINT)
+func play_events(events: Array) -> void:
+	for e in events:
+		if str(e.get("event", "")) != "attack_resolved":
+			continue
+		var kind := str(e.get("target_kind", ""))
+		if kind == "enemy":
+			var tok: EnemyToken = _enemy_tokens.get(str(e.get("target", "")), null)
+			if tok != null:
+				tok.flash()
+		else:
+			var sid := str(e.get("target_slot", ""))
+			var slot: SlotView = _slot_nodes.get(sid, null)
+			if slot != null:
+				slot.flash_unit()
 
 
-func _draw_enemy_token(font: Font, e: Dictionary, center: Vector2) -> void:
-	var etype := str(e.get("type", ""))
-	var w := 64.0
-	var h := 56.0
-	var rect := Rect2(center.x - w * 0.5, center.y - h * 0.5, w, h)
-	var col := M0Theme.enemy_color(etype)
-	# 血条在头顶
-	var ratio := clampf(float(e.get("hp", 0)) / float(max(1, int(e.get("max_hp", 1)))), 0.0, 1.0)
-	var bar := Rect2(rect.position.x, rect.position.y - 12.0, w, 7.0)
-	draw_style_box(M0Theme.flat_rect(Color(0, 0, 0, 0.68), 3), bar)
-	if ratio > 0.0:
-		draw_style_box(M0Theme.flat_rect(M0Theme.GOOD if ratio > 0.35 else M0Theme.BAD, 2), Rect2(bar.position.x + 1.0, bar.position.y + 1.0, (bar.size.x - 2.0) * ratio, bar.size.y - 2.0))
-	draw_style_box(M0Theme.flat_rect(col.darkened(0.15), 12, Color(0, 0, 0, 0.6), 2), rect)
-	M0Theme.draw_center_text(self, font, str(e.get("name", etype)), rect.get_center(), 20, Color(0.06, 0.11, 0.08) if etype == "runner" else Color(0.95, 0.98, 0.93))
-	if etype == "runner":
-		# 速度感：左侧双箭头
-		M0Theme.draw_right_text(self, font, "‹‹", rect.position.x - 4.0, center.y, 24, Color(0.75, 1.0, 0.65, 0.9))
-	if _flash_until.has(str(e.get("id", ""))) and _anim_time < float(_flash_until[str(e.get("id", ""))]):
-		draw_style_box(M0Theme.flat_rect(Color(1, 1, 1, 0.6), 12), rect)
+# ---------------------------------------------------------------------------
+# 给 BattleScreen / 测试的几何查询
+# ---------------------------------------------------------------------------
+
+func get_slot_rects() -> Dictionary:
+	var out := {}
+	var origin := get_global_rect().position
+	for sid in _slot_nodes.keys():
+		var c := _slot_nodes[sid] as Control
+		var gr := c.get_global_rect()
+		out[sid] = Rect2(gr.position - origin, gr.size)
+	return out
+
+
+func get_slot_button(slot_id: String) -> SlotView:
+	return _slot_nodes.get(slot_id, null) as SlotView
+
+
+func slot_center(slot_id: String) -> Vector2:
+	var r: Rect2 = get_slot_rects().get(slot_id, Rect2())
+	if r.size == Vector2.ZERO:
+		return size * 0.5
+	return r.get_center()
+
+
+func anchor_for_event(e: Dictionary) -> Vector2:
+	var origin := get_global_rect().position
+	if str(e.get("target_kind", "")) == "enemy":
+		var lane := str(e.get("target_lane", ""))
+		var area: Control = _lane_areas.get(lane, null)
+		if area == null:
+			return size * 0.5
+		var ar := area.get_global_rect()
+		var c := _enemy_local_center(area, int(e.get("target_x_units", 0)))
+		return Vector2(ar.position.x + c.x, ar.position.y + ar.size.y * 0.5) - origin
+	var sid := str(e.get("target_slot", ""))
+	var slot: SlotView = _slot_nodes.get(sid, null)
+	if slot != null:
+		return slot.get_global_rect().get_center() - origin
+	return size * 0.5

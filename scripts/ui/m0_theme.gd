@@ -99,27 +99,3 @@ static func lane_arrow(lane_id: String) -> String:
 			return "↓"
 		_:
 			return "→"
-
-
-static func baseline_for(center_y: float, font: Font, font_size: int) -> float:
-	return center_y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
-
-
-static func text_width(font: Font, text: String, font_size: int) -> float:
-	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-
-
-static func draw_center_text(canvas: CanvasItem, font: Font, text: String, center: Vector2, font_size: int, color: Color) -> void:
-	var w := text_width(font, text, font_size)
-	canvas.draw_string(font, Vector2(center.x - w * 0.5, baseline_for(center.y, font, font_size)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
-
-
-static func draw_left_text(canvas: CanvasItem, font: Font, text: String, x: float, center_y: float, font_size: int, color: Color) -> float:
-	canvas.draw_string(font, Vector2(x, baseline_for(center_y, font, font_size)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
-	return text_width(font, text, font_size)
-
-
-static func draw_right_text(canvas: CanvasItem, font: Font, text: String, right_x: float, center_y: float, font_size: int, color: Color) -> float:
-	var w := text_width(font, text, font_size)
-	canvas.draw_string(font, Vector2(right_x - w, baseline_for(center_y, font, font_size)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
-	return w

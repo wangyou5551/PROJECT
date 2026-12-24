@@ -366,7 +366,6 @@ func _on_debug_toggle() -> void:
 	debug_overlay.visible = not debug_overlay.visible
 	if debug_overlay.visible:
 		debug_overlay.set_snapshot(snapshot)
-	debug_overlay.queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
