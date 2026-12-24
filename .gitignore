@@ -1,0 +1,25 @@
+# Godot 4+ 自动生成的缓存（编辑器会重新生成）
+.godot/
+.nomedia
+
+# Godot 导出配置与旧版导入缓存
+.import/
+export.cfg
+export_credentials.cfg
+*.tmp
+
+# 自动生成的翻译文件
+*.translation
+
+# C#（Mono）支持相关
+.mono/
+data_*/
+mono_crash.*.json
+
+# 导出产物
+*.exe
+# 如果项目不把 PCK 当作运行时依赖，可以取消下一行注释
+# *.pck
+
+# Godot 4.2+ specific ignores
+~*.dll
